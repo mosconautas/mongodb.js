@@ -1,0 +1,202 @@
+import {
+    RepositoryBase,
+    type Conditions,
+    type Filter,
+    type FilterMany,
+    type FilterPage,
+    type IReadRepository,
+    type IUnitOfWork,
+    type IWriteRepository,
+    type Page,
+    type Where,
+} from "@mosconautas/database";
+import type { ClientSession, Collection, Filter as MongoFilter } from "mongodb";
+import { MongodbMapper } from "./mongodb-mapper";
+
+export class MongodbRepository<T extends { id: string }, S extends { _id: string }>
+    extends RepositoryBase
+    implements IReadRepository<T>, IWriteRepository<T>
+{
+    constructor(
+        protected readonly _mapper: MongodbMapper<T, S>,
+        protected readonly _collection: Collection<any>,
+        protected readonly _unitOfWork?: IUnitOfWork<ClientSession>
+    ) {
+        super();
+
+        if (!(this._mapper instanceof MongodbMapper)) {
+            throw new Error("Mapper must be an instance of MongodbMapper");
+        }
+    }
+
+    public async find(filter?: FilterMany<T>): Promise<T[]> {
+        const pageSize = filter?.pageSize ? Math.min(filter?.pageSize, 100) : 50;
+        const cursor = this._collection.find(this._convertWhereToFilter(filter?.where ?? []));
+
+        if (filter?.orderBy) {
+            for (const [key, direction] of filter.orderBy) {
+                cursor.sort({
+                    [this._mapper.wrapIdentifier<string>(key)]: direction === "desc" ? -1 : 1,
+                });
+            }
+        }
+
+        return await cursor
+            .limit(pageSize)
+            .toArray()
+            .then((docs) => Promise.all(docs.map((doc) => this._mapper.toEntity(doc))));
+    }
+
+    public async findById(id: string | number): Promise<T | null>;
+    public async findById(ids: Array<string | number>): Promise<T[]>;
+    public async findById(ids: string | number | Array<string | number>): Promise<T | null | T[]> {
+        if (Array.isArray(ids)) {
+            return await this.find({ where: [["id", "in", ids]] });
+        }
+
+        return await this.findOne({ where: [["id", "==", ids]] });
+    }
+
+    public async findOne(filter: Filter<T>): Promise<T | null> {
+        return await this._collection.findOne(this._convertWhereToFilter(filter.where)).then((document) => {
+            if (!document) {
+                return null;
+            }
+
+            return this._mapper.toEntity(document);
+        });
+    }
+
+    public async paginate(input?: FilterPage<T>): Promise<Page<T>> {
+        const page = Number.isNaN(input?.page) ? 0 : input?.page ?? 0;
+        const pageSize = Math.min(Number.isNaN(input?.pageSize) ? 50 : input?.pageSize ?? 50, 100);
+        const filter = this._convertWhereToFilter(input?.where);
+
+        const cursor = this._collection.find(filter);
+
+        if (input?.orderBy) {
+            for (const [key, direction] of input.orderBy) {
+                cursor.sort({
+                    [this._mapper.wrapIdentifier<string>(key)]: direction === "desc" ? -1 : 1,
+                });
+            }
+        }
+
+        const total = await this._collection.countDocuments(filter);
+        const data = await cursor
+            .skip(page * pageSize)
+            .limit(pageSize)
+            .toArray()
+            .then((docs) => Promise.all(docs.map((doc) => this._mapper.toEntity(doc))));
+
+        return {
+            data: data,
+            total: total,
+        };
+    }
+
+    public async create(entity: T): Promise<{ created: boolean; entity: T }> {
+        const schema = await this._mapper.toJSON(entity);
+        const session = this._unitOfWork?.isInitialized ? this._unitOfWork?.transaction : undefined;
+
+        return await this._collection.insertOne(schema, { session: session }).then((result) => ({
+            entity: entity,
+            created: result.acknowledged === true,
+        }));
+    }
+
+    public async update(entity: T): Promise<{ updated: boolean; entity: T }> {
+        const schema = await this._mapper.toJSON(entity);
+        const session = this._unitOfWork?.isInitialized ? this._unitOfWork?.transaction : undefined;
+
+        return await this._collection
+            .updateOne({ _id: entity.id.toString() }, { $set: schema }, { session: session })
+            .then((result) => {
+                return {
+                    entity: entity,
+                    updated: result.modifiedCount === 1,
+                };
+            });
+    }
+
+    public async delete(entity: T): Promise<{ deleted: boolean; entity: T }> {
+        const deleted = await this._deleteById(entity.id);
+
+        return {
+            deleted: deleted,
+            entity: entity,
+        };
+    }
+
+    public async deleteById(id: string | number): Promise<boolean>;
+    public async deleteById(ids: Array<string | number>): Promise<boolean[]>;
+    public async deleteById(ids: string | number | Array<string | number>): Promise<boolean | boolean[]> {
+        if (Array.isArray(ids)) {
+            return await Promise.all(ids.map((i) => this._deleteById(i)));
+        }
+
+        return await this._deleteById(ids);
+    }
+
+    protected async _deleteById(id: string | number): Promise<boolean> {
+        const session = this._unitOfWork?.isInitialized ? this._unitOfWork?.transaction : undefined;
+
+        return await this._collection
+            .deleteOne({ _id: id.toString() }, { session: session })
+            .then((result) => result.deletedCount === 1);
+    }
+
+    protected _convertWhereToFilter(where?: Where<keyof T>): MongoFilter<any> {
+        if (where === undefined || where === null) {
+            return {};
+        }
+
+        const filter: MongoFilter<T> = {};
+
+        for (const [key, operation, value] of where) {
+            Object.assign(filter, this._convertConditionToOperation(key, operation, value));
+        }
+
+        return filter;
+    }
+
+    protected _convertConditionToOperation(key: keyof T, operation: Conditions, value: any): MongoFilter<any> {
+        switch (operation) {
+            case "=":
+            case "==":
+                return { [this._mapper.wrapIdentifier(key)]: { $eq: value } };
+            case "!=":
+                return { [this._mapper.wrapIdentifier(key)]: { $ne: value } };
+            case "<":
+                return { [this._mapper.wrapIdentifier(key)]: { $lt: value } };
+            case "<=":
+                return { [this._mapper.wrapIdentifier(key)]: { $lte: value } };
+            case ">":
+                return { [this._mapper.wrapIdentifier(key)]: { $gt: value } };
+            case ">=":
+                return { [this._mapper.wrapIdentifier(key)]: { $gte: value } };
+            case "in":
+                return { [this._mapper.wrapIdentifier(key)]: { $in: value } };
+            case "not-in":
+                return { [this._mapper.wrapIdentifier(key)]: { $nin: value } };
+            case "contains":
+                return {
+                    [this._mapper.wrapIdentifier(key)]: { $elemMatch: { $eq: value } },
+                };
+            case "not-contains":
+                return {
+                    [this._mapper.wrapIdentifier(key)]: {
+                        $not: { $elemMatch: { $eq: value } },
+                    },
+                };
+            case "like":
+                return {
+                    [this._mapper.wrapIdentifier(key)]: {
+                        $regex: new RegExp(`.*${value}.*`, "i"),
+                    },
+                };
+            default:
+                throw new Error(`Operation '${operation}' not supported`);
+        }
+    }
+}
