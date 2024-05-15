@@ -95,8 +95,8 @@ export class MongodbRepository<T extends { id: string }, S extends { _id: string
         };
     }
 
-    public async create(entity: T): Promise<{ created: boolean; entity: T }> {
-        const schema = await this._mapper.toJSON(entity);
+    public async create(entity: T, context?: object): Promise<{ created: boolean; entity: T }> {
+        const schema = await this._mapper.toJSON(entity, context);
         const session = this._unitOfWork?.isInitialized ? this._unitOfWork?.transaction : undefined;
 
         return await this._collection.insertOne(schema, { session: session }).then((result) => ({
@@ -105,8 +105,8 @@ export class MongodbRepository<T extends { id: string }, S extends { _id: string
         }));
     }
 
-    public async update(entity: T): Promise<{ updated: boolean; entity: T }> {
-        const schema = await this._mapper.toJSON(entity);
+    public async update(entity: T, context?: object): Promise<{ updated: boolean; entity: T }> {
+        const schema = await this._mapper.toJSON(entity, context);
         const session = this._unitOfWork?.isInitialized ? this._unitOfWork?.transaction : undefined;
 
         return await this._collection
