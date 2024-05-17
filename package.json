@@ -1,8 +1,8 @@
 {
     "name": "@mosconautas/mongodb",
     "version": "0.0.1-alpha.0",
-    "main": "dist/index.js",
-    "types": "dist/types/index.d.ts",
+    "main": "src/index.ts",
+    "types": "src/index.ts",
     "keywords": [],
     "author": "DouglasSerena",
     "description": "This is a mongodb plugin of mosconautas",
@@ -35,9 +35,10 @@
     },
     "dependencies": {
         "@mosconautas/coercion": "^0.0.1-alpha.0",
-        "@mosconautas/data": "^0.0.1-alpha.0",
-        "@mosconautas/test": "^0.0.1-alpha.0",
-        "@mosconautas/types": "^0.0.1-alpha.0",
+        "@mosconautas/data": "^0.0.1-alpha.1",
+        "@mosconautas/datatabase": "^0.0.1-alpha.1",
+        "@mosconautas/test": "^0.0.1-alpha.1",
+        "@mosconautas/types": "^0.0.1-alpha.1",
         "mongodb": "^6.3.0"
     }
 }
