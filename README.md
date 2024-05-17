@@ -1,5 +1,7 @@
 # Plugin de mongodb (in alpha)
 
+Este pacote é usado em conjunto com o pacote `@mosconautas/database`, sendo ele a implementação do `@mosconautas/database` para o MongoDB.
+
 ## Instalação
 
 Para instalar o plugin, basta executar o seguinte comando:

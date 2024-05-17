@@ -34,11 +34,12 @@
         "typescript": "^5.1.6"
     },
     "dependencies": {
-        "@mosconautas/coercion": "^0.0.1-alpha.0",
-        "@mosconautas/data": "^0.0.1-alpha.1",
-        "@mosconautas/datatabase": "^0.0.1-alpha.1",
+        "@mosconautas/caching": "^0.0.1-alpha.0",
+        "@mosconautas/data": "^0.0.1-alpha.2",
+        "@mosconautas/database": "^0.0.1-alpha.2",
         "@mosconautas/test": "^0.0.1-alpha.1",
-        "@mosconautas/types": "^0.0.1-alpha.1",
+        "@mosconautas/error": "^0.0.1-alpha.1",
+        "@mosconautas/types": "^0.0.1-alpha.3",
         "mongodb": "^6.3.0"
     }
 }

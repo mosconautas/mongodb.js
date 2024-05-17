@@ -10,11 +10,12 @@ import {
     type Page,
     type Where,
 } from "@mosconautas/database";
-import type { ClientSession, Collection, Filter as MongoFilter } from "mongodb";
+import { DomainException } from "@mosconautas/error";
+import { MongoServerError, type ClientSession, type Collection, type Filter as MongoFilter } from "mongodb";
 import { MongodbMapper } from "./mongodb-mapper";
 
 export class MongodbRepository<T extends { id: string }, S extends { _id: string }>
-    extends RepositoryBase
+    extends RepositoryBase<T, S>
     implements IReadRepository<T>, IWriteRepository<T>
 {
     constructor(
@@ -22,15 +23,17 @@ export class MongodbRepository<T extends { id: string }, S extends { _id: string
         protected readonly _collection: Collection<any>,
         protected readonly _unitOfWork?: IUnitOfWork<ClientSession>
     ) {
-        super();
+        super(_mapper);
 
         if (!(this._mapper instanceof MongodbMapper)) {
             throw new Error("Mapper must be an instance of MongodbMapper");
         }
+
+        _mapper.indexes?.(_collection);
     }
 
     public async find(filter?: FilterMany<T>): Promise<T[]> {
-        const pageSize = filter?.pageSize ? Math.min(filter?.pageSize, 100) : 50;
+        const pageSize = super._resolvePageSize(filter);
         const cursor = this._collection.find(this._convertWhereToFilter(filter?.where ?? []));
 
         if (filter?.orderBy) {
@@ -44,7 +47,7 @@ export class MongodbRepository<T extends { id: string }, S extends { _id: string
         return await cursor
             .limit(pageSize)
             .toArray()
-            .then((docs) => Promise.all(docs.map((doc) => this._mapper.toEntity(doc))));
+            .then((docs) => Promise.all(docs.map((doc) => this._toEntity(doc))));
     }
 
     public async findById(id: string | number): Promise<T | null>;
@@ -63,13 +66,13 @@ export class MongodbRepository<T extends { id: string }, S extends { _id: string
                 return null;
             }
 
-            return this._mapper.toEntity(document);
+            return this._toEntity(document);
         });
     }
 
     public async paginate(input?: FilterPage<T>): Promise<Page<T>> {
         const page = Number.isNaN(input?.page) ? 0 : input?.page ?? 0;
-        const pageSize = Math.min(Number.isNaN(input?.pageSize) ? 50 : input?.pageSize ?? 50, 100);
+        const pageSize = super._resolvePageSize(input);
         const filter = this._convertWhereToFilter(input?.where);
 
         const cursor = this._collection.find(filter);
@@ -87,7 +90,7 @@ export class MongodbRepository<T extends { id: string }, S extends { _id: string
             .skip(page * pageSize)
             .limit(pageSize)
             .toArray()
-            .then((docs) => Promise.all(docs.map((doc) => this._mapper.toEntity(doc))));
+            .then((docs) => Promise.all(docs.map((doc) => this._toEntity(doc))));
 
         return {
             data: data,
@@ -95,18 +98,30 @@ export class MongodbRepository<T extends { id: string }, S extends { _id: string
         };
     }
 
-    public async create(entity: T, context?: object): Promise<{ created: boolean; entity: T }> {
-        const schema = await this._mapper.toJSON(entity, context);
+    public async insert(entity: T, context?: object): Promise<{ inserted: boolean; entity: T }> {
+        const schema = await this._toJSON(entity, context);
         const session = this._unitOfWork?.isInitialized ? this._unitOfWork?.transaction : undefined;
 
-        return await this._collection.insertOne(schema, { session: session }).then((result) => ({
-            entity: entity,
-            created: result.acknowledged === true,
-        }));
+        return await this._collection
+            .insertOne(schema, { session: session })
+            .then((result) => ({
+                entity: entity,
+                inserted: result.acknowledged === true,
+            }))
+            .catch((error) => {
+                if (error instanceof MongoServerError) {
+                    switch (error.code) {
+                        case 11000:
+                            throw new DomainException("mongodb/duplicate", error.message);
+                    }
+                }
+
+                throw error;
+            });
     }
 
     public async update(entity: T, context?: object): Promise<{ updated: boolean; entity: T }> {
-        const schema = await this._mapper.toJSON(entity, context);
+        const schema = await this._toJSON(entity, context);
         const session = this._unitOfWork?.isInitialized ? this._unitOfWork?.transaction : undefined;
 
         return await this._collection
@@ -115,6 +130,20 @@ export class MongodbRepository<T extends { id: string }, S extends { _id: string
                 return {
                     entity: entity,
                     updated: result.modifiedCount === 1,
+                };
+            });
+    }
+
+    public async save(entity: T, context?: any): Promise<{ saved: boolean; entity: T }> {
+        const schema = await this._toJSON(entity, context);
+        const session = this._unitOfWork?.isInitialized ? this._unitOfWork?.transaction : undefined;
+
+        return await this._collection
+            .updateOne({ _id: entity.id.toString() }, { $set: schema }, { upsert: true, session: session })
+            .then((result) => {
+                return {
+                    entity: entity,
+                    saved: result.modifiedCount === 1,
                 };
             });
     }
