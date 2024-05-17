@@ -36,7 +36,7 @@
     "dependencies": {
         "@mosconautas/coercion": "^0.0.1-alpha.0",
         "@mosconautas/data": "^0.0.1-alpha.1",
-        "@mosconautas/datatabase": "^0.0.1-alpha.1",
+        "@mosconautas/database": "^0.0.1-alpha.1",
         "@mosconautas/test": "^0.0.1-alpha.1",
         "@mosconautas/types": "^0.0.1-alpha.1",
         "mongodb": "^6.3.0"
