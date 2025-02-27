@@ -7,5 +7,6 @@ module.exports = {
 		"^.+\\.ts?$": "@swc/jest",
 	},
 	testPathIgnorePatterns: ["/node_modules/", "/dist/"],
+	transformIgnorePatterns: ['/node_modules/(?!@mosconautas)'],
 	coveragePathIgnorePatterns: ["/node_modules/", "/dist/", "/coverage/", "/factories/", "/mocks/"],
 };

@@ -1,19 +1,22 @@
-import { MapperBase } from "@mosconautas/data";
+import { IMapperWrapper, MapperBase } from "@mosconautas/data";
+import { NestedKeyOf } from "@mosconautas/database";
 import { Collection } from "mongodb";
 
 export { Collection } from "mongodb";
 
-export abstract class MongodbMapper<Entity extends { id: string }, Schema extends { _id: string }> extends MapperBase<
-    Entity,
-    Schema
-> {
-    public async indexes?(collection: Collection<Schema>): Promise<void>;
+export abstract class MongodbMapper<T extends { id: string }, S extends { _id: string }>
+    extends MapperBase<T, S>
+    implements IMapperWrapper<T, S>
+{
+    public async indexes?(collection: Collection<S>): Promise<void>;
 
-    public wrapIdentifier<K = keyof Schema>(entity: keyof Entity): K {
-        return (entity === "id" ? "_id" : super.wrapIdentifier(entity)) as K;
+    public wrapIdentifier(identifier: string): string;
+    public wrapIdentifier(identifier: NestedKeyOf<T>): string;
+    public wrapIdentifier(identifier: NestedKeyOf<T> | string): string {
+        return identifier === "id" ? "_id" : super.wrapIdentifier(identifier);
     }
 
-    public unwrapIdentifier<K = keyof Entity>(identifier: keyof Schema): K {
-        return (identifier === "_id" ? "id" : super.unwrapIdentifier(identifier)) as K;
+    public unwrapIdentifier(identifier: NestedKeyOf<S>): string {
+        return identifier === "_id" ? "id" : super.unwrapIdentifier(identifier);
     }
 }

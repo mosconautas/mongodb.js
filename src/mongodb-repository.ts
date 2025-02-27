@@ -39,7 +39,7 @@ export class MongodbRepository<T extends { id: string }, S extends { _id: string
         if (filter?.orderBy) {
             for (const [key, direction] of filter.orderBy) {
                 cursor.sort({
-                    [this._mapper.wrapIdentifier<string>(key)]: direction === "desc" ? -1 : 1,
+                    [this._mapper.wrapIdentifier(key)]: direction === "desc" ? -1 : 1,
                 });
             }
         }
@@ -54,10 +54,10 @@ export class MongodbRepository<T extends { id: string }, S extends { _id: string
     public async findById(ids: Array<string | number>): Promise<T[]>;
     public async findById(ids: string | number | Array<string | number>): Promise<T | null | T[]> {
         if (Array.isArray(ids)) {
-            return await this.find({ where: [["id", "in", ids]] });
+            return await this.find({ where: [["id" as any, "in", ids]] });
         }
 
-        return await this.findOne({ where: [["id", "==", ids]] });
+        return await this.findOne({ where: [["id" as any, "==", ids]] });
     }
 
     public async findOne(filter: Filter<T>): Promise<T | null> {
@@ -80,7 +80,7 @@ export class MongodbRepository<T extends { id: string }, S extends { _id: string
         if (input?.orderBy) {
             for (const [key, direction] of input.orderBy) {
                 cursor.sort({
-                    [this._mapper.wrapIdentifier<string>(key)]: direction === "desc" ? -1 : 1,
+                    [this._mapper.wrapIdentifier(key)]: direction === "desc" ? -1 : 1,
                 });
             }
         }
@@ -99,7 +99,7 @@ export class MongodbRepository<T extends { id: string }, S extends { _id: string
     }
 
     public async insert(entity: T, context?: object): Promise<{ inserted: boolean; entity: T }> {
-        const schema = await this._toJSON(entity, context);
+        const schema = await this._toJSON(entity, Object.assign({ isCreate: true }, context));
         const session = this._unitOfWork?.isInitialized ? this._unitOfWork?.transaction : undefined;
 
         return await this._collection
@@ -175,22 +175,48 @@ export class MongodbRepository<T extends { id: string }, S extends { _id: string
             .then((result) => result.deletedCount === 1);
     }
 
-    protected _convertWhereToFilter(where?: Where<keyof T>): MongoFilter<any> {
+    protected _convertWhereToFilter(where?: Where<T>): MongoFilter<any> {
         if (where === undefined || where === null) {
             return {};
         }
 
+        if (where.length === 1) {
+            return this._convertConditionToWhere(where[0][0] as string, where[0][1] as Conditions, where[0][2]);
+        }
+
         const filter: MongoFilter<T> = {};
 
-        for (const [key, operation, value] of where) {
-            Object.assign(filter, this._convertConditionToOperation(key, operation, value));
+        for (let i = 0; i < where.length; i++) {
+            if (typeof where[i] === "string") {
+                continue;
+            }
+
+            const condition = this._convertConditionToWhere(
+                where[i][0] as string,
+                where[i][1] as Conditions,
+                where[i][2]
+            );
+            switch (where[i - 1]?.[0]?.toString().toUpperCase()) {
+                case "|":
+                case "||":
+                case "OR":
+                    filter.$or = Object.assign({}, filter.$or, condition);
+                    break;
+                case "&":
+                case "&&":
+                case "AND":
+                    filter.$and = Object.assign({}, filter.$and, condition);
+                    break;
+                default:
+                    Object.assign(filter, condition);
+            }
         }
 
         return filter;
     }
 
-    protected _convertConditionToOperation(key: keyof T, operation: Conditions, value: any): MongoFilter<any> {
-        switch (operation) {
+    protected _convertConditionToWhere(key: string, condition: Conditions, value: any): MongoFilter<any> {
+        switch (condition) {
             case "=":
             case "==":
                 return { [this._mapper.wrapIdentifier(key)]: { $eq: value } };
@@ -225,7 +251,7 @@ export class MongodbRepository<T extends { id: string }, S extends { _id: string
                     },
                 };
             default:
-                throw new Error(`Operation '${operation}' not supported`);
+                throw new Error(`Operation '${condition}' not supported`);
         }
     }
 }

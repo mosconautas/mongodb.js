@@ -1,6 +1,6 @@
 {
     "name": "@mosconautas/mongodb",
-    "version": "0.0.1-alpha.0",
+    "version": "0.0.1-alpha.2",
     "main": "src/index.ts",
     "types": "src/index.ts",
     "keywords": [],
@@ -35,8 +35,8 @@
     },
     "dependencies": {
         "@mosconautas/caching": "^0.0.1-alpha.0",
-        "@mosconautas/data": "^0.0.1-alpha.2",
-        "@mosconautas/database": "^0.0.1-alpha.2",
+        "@mosconautas/data": "^0.0.1-alpha.3",
+        "@mosconautas/database": "^0.0.1-alpha.3",
         "@mosconautas/test": "^0.0.1-alpha.1",
         "@mosconautas/error": "^0.0.1-alpha.1",
         "@mosconautas/types": "^0.0.1-alpha.3",
