@@ -1,4 +1,4 @@
-import type { IUnitOfWork } from "@mosconautas/database";
+import type { IDatabase, IUnitOfWork } from "@mosconautas/database";
 import type { ClientSession, MongoClient } from "mongodb";
 
 export class MongodbUnitOfWork implements IUnitOfWork<ClientSession> {
@@ -15,10 +15,15 @@ export class MongodbUnitOfWork implements IUnitOfWork<ClientSession> {
         return this._session !== undefined && this._session !== null;
     }
 
-    constructor(public readonly _client: MongoClient) {}
+    constructor(public readonly _database: IDatabase<MongoClient>) {}
+
 
     public async initialize(): Promise<void> {
-        this._session = this._client.startSession();
+        this._session = await this.make();
+    }
+
+    public async make(): Promise<ClientSession> {
+      return this._database.client.startSession();
     }
 
     public async commit(): Promise<void> {
@@ -27,6 +32,14 @@ export class MongodbUnitOfWork implements IUnitOfWork<ClientSession> {
 
     public async rollback(): Promise<void> {
         await this.transaction.abortTransaction();
+
+        this._session = undefined;
+    }
+
+    public async cancel(): Promise<void> {
+        if (this.isInitialized) {
+            await this.rollback();
+        }
 
         this._session = undefined;
     }
