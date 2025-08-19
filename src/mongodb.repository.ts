@@ -9,18 +9,17 @@ import {
     type IUnitOfWork,
     type IWriteRepository,
     type Page,
-    type Predicate
+    type Predicate,
 } from "@mosconautas/database";
 import { DomainException } from "@mosconautas/error";
-import { NestedKeyOf } from "@mosconautas/types";
 import { Collection, MongoClient, MongoServerError, type ClientSession, type Filter as MongoFilter } from "mongodb";
 import { MongodbMapper } from "./mongodb.mapper";
 import { MongodbUnitOfWork } from "./mongodb.unit-of-work";
 
 export class MongodbRepository<T extends { id: string }, S extends { _id: string }>
     extends RepositoryBase<T, S>
-    implements IReadRepository<T>, IWriteRepository<T> {
-
+    implements IReadRepository<T>, IWriteRepository<T>
+{
     constructor(
         protected readonly _db: IDatabase<MongoClient>,
         protected readonly _mapper: MongodbMapper<T, S>,
@@ -267,81 +266,47 @@ export class MongodbRepository<T extends { id: string }, S extends { _id: string
     }
 
     public _convertPredicateToFilter(predicate?: Predicate<T>): MongoFilter<any> {
+        const filter: MongoFilter<any> = {};
+
         if (!predicate || predicate.length === 0) {
-            return {};
+            return filter;
         }
 
-        const filters = predicate
-            .map((where, index) => ({ index: index, filter: where }))
-            .filter(({ filter }) => typeof filter !== "string");
-
-        const filter: MongoFilter<T> = {
-            $or: [],
-            $and: [],
+        const conditions: { or: MongoFilter<any>[]; and: MongoFilter<any>[] } = {
+            or: [],
+            and: [],
         };
 
         for (let i = 0; i < predicate.length; i++) {
-            const operator = predicate[i];
+            const token = predicate[i];
 
-            if (typeof operator !== "string") {
-                continue;
-            }
+            if (Array.isArray(token)) {
+                const [field, operator, value] = token;
+                const condition = this._convertConditionToWhere(field, operator, value);
 
-            let active: "$or" | "$and" | null = null;
-            switch (operator.toLowerCase()) {
-                case "|":
-                case "||":
-                case "or":
-                    active = "$or";
-                    break;
-                case "&":
-                case "&&":
-                case "and":
-                    active = "$and";
-                    break;
-            }
+                if (i === 0) {
+                    continue;
+                }
 
-            if (active === null) {
-                continue;
-            }
-
-            const left = filters.findIndex(({ index }) => index === i - 1);
-            if (left !== -1) {
-                const filterLeft = this._convertConditionToWhere(
-                    filters[left].filter as [NestedKeyOf<T>, ComparisonOperator, any]
-                );
-
-                filters[left].index = -1;
-
-                filter[active]?.push(filterLeft);
-            }
-
-            const right = filters.findIndex(({ index }) => index === i + 1);
-            if (right !== -1) {
-                const filterRight = this._convertConditionToWhere(
-                    filters[right].filter as [NestedKeyOf<T>, ComparisonOperator, any]
-                );
-
-                filters[right].index = -1;
-
-                filter[active]?.push(filterRight);
+                switch (predicate[i - 1] as string) {
+                    case "|":
+                    case "||":
+                    case "or":
+                        conditions.or.push(condition);
+                        break;
+                    default:
+                        conditions.and.push(condition);
+                        break;
+                }
             }
         }
 
-        if (filters.length > 0) {
-            const rest = filters
-                .filter(({ filter, index }) => index !== -1)
-                .reduce((filters, { filter }) => {
-                    return {
-                        ...filters,
-                        ...this._convertConditionToWhere(filter as [NestedKeyOf<T>, ComparisonOperator, any]),
-                    };
-                }, {});
+        if(conditions.or.length > 0) {
+            filter.$or = conditions.or;
+        }
 
-            return {
-                ...filter,
-                ...rest,
-            };
+        if(conditions.and.length > 0) {
+            filter.$and = conditions.and;
         }
 
         return filter;
