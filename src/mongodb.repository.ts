@@ -272,7 +272,8 @@ export class MongodbRepository<T extends { id: string }, S extends { _id: string
             return filter;
         }
 
-        const conditions: { or: MongoFilter<any>[]; and: MongoFilter<any>[] } = {
+        const conditions: { _: MongoFilter<any>[], or: MongoFilter<any>[]; and: MongoFilter<any>[] } = {
+            _: [],
             or: [],
             and: [],
         };
@@ -284,15 +285,25 @@ export class MongodbRepository<T extends { id: string }, S extends { _id: string
                 const [field, operator, value] = token;
                 const condition = this._convertConditionToWhere(field, operator, value);
 
-                if (i === 0) {
-                    continue;
-                }
 
-                switch (predicate[i - 1] as string) {
+                switch (predicate[i + 1] as string) {
                     case "|":
                     case "||":
                     case "or":
                         conditions.or.push(condition);
+
+                        if(predicate[i + 2]) {
+                            conditions.or.push(this._convertConditionToWhere(predicate.splice(i + 2, 1)[0] as Predicate<T>))
+                        }
+                        break;
+                    case "&":
+                    case "&&":
+                    case "and":
+                        conditions.or.push(condition);
+
+                        if(predicate[i + 2]) {
+                            conditions.or.push(this._convertConditionToWhere(predicate.splice(i + 2, 1)[0] as Predicate<T>))
+                        }
                         break;
                     default:
                         conditions.and.push(condition);
