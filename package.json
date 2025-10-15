@@ -23,7 +23,8 @@
     "devDependencies": {
         "@elastic/elasticsearch": "^7.17.13",
         "@google-cloud/firestore": "^7.5.0",
-        "@swc/jest": "^0.2.27",
+        "@swc/core": "^1.13.5",
+        "@swc/jest": "^0.2.39",
         "@types/jest": "^29.5.6",
         "@types/node": "^20.4.4",
         "@types/nodemailer": "^6.4.13",
@@ -36,7 +37,7 @@
     "dependencies": {
         "@mosconautas/caching": "^0.0.1-alpha.0",
         "@mosconautas/data": "^0.0.1-alpha.4",
-        "@mosconautas/database": "^0.0.1-alpha.7",
+        "@mosconautas/database": "^0.0.1-alpha.11",
         "@mosconautas/error": "^0.0.1-alpha.1",
         "@mosconautas/test": "^0.0.1-alpha.1",
         "@mosconautas/types": "^0.0.1-alpha.4",

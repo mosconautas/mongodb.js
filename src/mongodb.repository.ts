@@ -226,25 +226,13 @@ export class MongodbRepository<T extends { id: string }, S extends { _id: string
             });
     }
 
-    public delete(entity: T, context?: any): Promise<{ deleted: boolean; entity: T }>;
-    public delete(entities: T[], context?: any): Promise<{ deleted: boolean; entity: T }[]>;
-    public async delete(
-        entityOrList: T | T[],
-        context?: any
-    ): Promise<{ deleted: boolean; entity: T } | { deleted: boolean; entity: T }[]> {
-        if (Array.isArray(entityOrList)) {
-            return this.deleteById(entityOrList.map((entity) => entity.id)).then((deleted) =>
-                deleted.map((deleted, i) => ({
-                    deleted: deleted,
-                    entity: entityOrList[i],
-                }))
-            );
-        }
+    public async delete(predicate: Predicate<T>): Promise<{ total: number }> {
+        const filter = this._convertPredicateToFilter(predicate);
+        const session = this._unitOfWork?.isInitialized ? this._unitOfWork?.transaction : undefined;
 
-        return this.deleteById(entityOrList.id).then((deleted) => ({
-            deleted: deleted,
-            entity: entityOrList,
-        }));
+        return await this._collection
+            .deleteMany(filter, { session: session })
+            .then((result) => ({ total: result.deletedCount }));
     }
 
     public async deleteById(id: string | number): Promise<boolean>;
@@ -272,7 +260,7 @@ export class MongodbRepository<T extends { id: string }, S extends { _id: string
             return filter;
         }
 
-        const conditions: { _: MongoFilter<any>[], or: MongoFilter<any>[]; and: MongoFilter<any>[] } = {
+        const conditions: { _: MongoFilter<any>[]; or: MongoFilter<any>[]; and: MongoFilter<any>[] } = {
             _: [],
             or: [],
             and: [],
@@ -285,15 +273,16 @@ export class MongodbRepository<T extends { id: string }, S extends { _id: string
                 const [field, operator, value] = token;
                 const condition = this._convertConditionToWhere(field, operator, value);
 
-
                 switch (predicate[i + 1] as string) {
                     case "|":
                     case "||":
                     case "or":
                         conditions.or.push(condition);
 
-                        if(predicate[i + 2]) {
-                            conditions.or.push(this._convertConditionToWhere(predicate.splice(i + 2, 1)[0] as Predicate<T>))
+                        if (predicate[i + 2]) {
+                            conditions.or.push(
+                                this._convertConditionToWhere(predicate.splice(i + 2, 1)[0] as Predicate<T>)
+                            );
                         }
                         break;
                     case "&":
@@ -301,8 +290,10 @@ export class MongodbRepository<T extends { id: string }, S extends { _id: string
                     case "and":
                         conditions.or.push(condition);
 
-                        if(predicate[i + 2]) {
-                            conditions.or.push(this._convertConditionToWhere(predicate.splice(i + 2, 1)[0] as Predicate<T>))
+                        if (predicate[i + 2]) {
+                            conditions.or.push(
+                                this._convertConditionToWhere(predicate.splice(i + 2, 1)[0] as Predicate<T>)
+                            );
                         }
                         break;
                     default:
@@ -312,11 +303,11 @@ export class MongodbRepository<T extends { id: string }, S extends { _id: string
             }
         }
 
-        if(conditions.or.length > 0) {
+        if (conditions.or.length > 0) {
             filter.$or = conditions.or;
         }
 
-        if(conditions.and.length > 0) {
+        if (conditions.and.length > 0) {
             filter.$and = conditions.and;
         }
 

@@ -1,4 +1,4 @@
-import { type ICaching, CachingBase } from "@mosconautas/caching";
+import { type ICaching, CachingBase, ItemStat } from "@mosconautas/caching";
 import type { Collection } from "mongodb";
 
 export class MongodbCaching extends CachingBase implements ICaching {
@@ -43,6 +43,7 @@ export class MongodbCaching extends CachingBase implements ICaching {
                 {
                     $set: {
                         value: val,
+                        storedAt: Date.now(),
                         expires: options?.timeToLiveInSeconds ? Date.now() + options.timeToLiveInSeconds * 1000 : null,
                     },
                 },
@@ -59,6 +60,39 @@ export class MongodbCaching extends CachingBase implements ICaching {
         return this._collection.deleteOne({ _id: key }).then((deleted) => deleted.deletedCount === 1);
     }
 
+    public async keys(): Promise<string[]> {
+        return this._collection
+            .find()
+            .map((doc) => doc._id)
+            .toArray();
+    }
+
+    public async stats(): Promise<{ keys: number; size: number }>;
+    public async stats(key: string): Promise<ItemStat | null>;
+    public async stats(key?: unknown): Promise<{ keys: number; size: number } | ItemStat | null> {
+        if (typeof key === "string") {
+            const doc = await this._collection.findOne({ _id: key });
+
+            if (!doc) {
+                return null;
+            }
+
+            return {
+                value: doc.value,
+                storedAt: doc.storedAt,
+                expiresAt: doc.expires,
+            };
+        }
+
+        const keys = await this.keys();
+        const size = keys.reduce((acc, key) => acc + key.length, 0);
+
+        return {
+            keys: keys.length,
+            size: size,
+        };
+    }
+
     public async clear(): Promise<void> {
         await this._collection.drop();
     }
@@ -69,5 +103,6 @@ export namespace MongoCaching {
         _id: string;
         value: string;
         expires: number | null;
+        storedAt: number;
     }
 }
