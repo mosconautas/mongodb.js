@@ -319,7 +319,7 @@ export class MongodbRepository<T extends { id: string }, S extends { _id: string
     protected _convertConditionToWhere(): MongoFilter<any> {
         const [key, condition, value] = Array.isArray(arguments[0]) ? arguments[0] : arguments;
 
-        switch (condition) {
+        switch (condition as ComparisonOperator & "like") {
             case "=":
             case "==":
                 return { [this.mapper.wrapIdentifier(key)]: { $eq: value } };
@@ -335,19 +335,12 @@ export class MongodbRepository<T extends { id: string }, S extends { _id: string
                 return { [this.mapper.wrapIdentifier(key)]: { $gte: value } };
             case "in":
                 return { [this.mapper.wrapIdentifier(key)]: { $in: value } };
-            case "not-in":
-                return { [this.mapper.wrapIdentifier(key)]: { $nin: value } };
             case "contains":
                 return {
                     [this.mapper.wrapIdentifier(key)]: { $elemMatch: { $eq: value } },
                 };
-            case "not-contains":
-                return {
-                    [this.mapper.wrapIdentifier(key)]: {
-                        $not: { $elemMatch: { $eq: value } },
-                    },
-                };
             case "like":
+            case "match":
                 return {
                     [this.mapper.wrapIdentifier(key)]: {
                         $regex: new RegExp(`.*${value}.*`, "i"),
