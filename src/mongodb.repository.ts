@@ -1,6 +1,7 @@
 import {
     ComparisonOperator,
     IDatabase,
+    MatchKeysAndValues,
     RepositoryBase,
     type Filter,
     type FilterMany,
@@ -12,6 +13,7 @@ import {
     type Predicate,
 } from "@mosconautas/database";
 import { DomainException } from "@mosconautas/error";
+import { NestedKeyOf } from "@mosconautas/types";
 import { Collection, MongoClient, MongoServerError, type ClientSession, type Filter as MongoFilter } from "mongodb";
 import { MongodbMapper } from "./mongodb.mapper";
 import { MongodbUnitOfWork } from "./mongodb.unit-of-work";
@@ -24,7 +26,7 @@ export class MongodbRepository<T extends { id: string }, S extends { _id: string
         protected readonly _db: IDatabase<MongoClient>,
         protected readonly _mapper: MongodbMapper<T, S>,
         protected readonly _collection: Collection<any>,
-        protected readonly _unitOfWork: IUnitOfWork<ClientSession> = new MongodbUnitOfWork(_db)
+        protected readonly _unitOfWork: IUnitOfWork<ClientSession> = new MongodbUnitOfWork(_db),
     ) {
         super(_mapper);
 
@@ -74,7 +76,7 @@ export class MongodbRepository<T extends { id: string }, S extends { _id: string
     }
 
     public async paginate(input?: FilterPage<T>): Promise<Page<T>> {
-        const page = Number.isNaN(input?.page) ? 0 : input?.page ?? 0;
+        const page = Number.isNaN(input?.page) ? 0 : (input?.page ?? 0);
         const pageSize = super._resolvePageSize(input);
         const filter = this._convertPredicateToFilter(input?.where);
 
@@ -105,11 +107,11 @@ export class MongodbRepository<T extends { id: string }, S extends { _id: string
     public async insert(entities: T[], context?: any): Promise<{ inserted: boolean; entity: T }[]>;
     public async insert(
         entityOrList: T | T[],
-        context?: any
+        context?: any,
     ): Promise<{ inserted: boolean; entity: T } | { inserted: boolean; entity: T }[]> {
         if (Array.isArray(entityOrList)) {
             const schemas = await Promise.all(
-                entityOrList.map(async (entity) => this._toJSON(entity, Object.assign({ isCreate: true }, context)))
+                entityOrList.map(async (entity) => this._toJSON(entity, Object.assign({ isCreate: true }, context))),
             );
             const session = this._unitOfWork?.isInitialized ? this._unitOfWork?.transaction : undefined;
 
@@ -119,7 +121,7 @@ export class MongodbRepository<T extends { id: string }, S extends { _id: string
                     entityOrList.map((_, i) => ({
                         inserted: result.insertedIds[i] !== undefined,
                         entity: entityOrList[i],
-                    }))
+                    })),
                 )
                 .catch((error) => {
                     if (error instanceof MongoServerError) {
@@ -158,7 +160,7 @@ export class MongodbRepository<T extends { id: string }, S extends { _id: string
     public async update(entities: T[], context?: any): Promise<{ updated: boolean; entity: T }[]>;
     public async update(
         entityOrList: T | T[],
-        context?: any
+        context?: any,
     ): Promise<{ updated: boolean; entity: T } | { updated: boolean; entity: T }[]> {
         if (Array.isArray(entityOrList)) {
             const session = this._unitOfWork?.isInitialized ? this._unitOfWork?.transaction : undefined;
@@ -173,7 +175,7 @@ export class MongodbRepository<T extends { id: string }, S extends { _id: string
                             entity: entity,
                             updated: result.modifiedCount === 1,
                         }));
-                })
+                }),
             );
         }
 
@@ -190,11 +192,36 @@ export class MongodbRepository<T extends { id: string }, S extends { _id: string
             });
     }
 
+    public async set(
+        predicate: Predicate<T>,
+        schema: MatchKeysAndValues<T>,
+        context?: any,
+    ): Promise<{ updated: boolean; total: number }> {
+        const filter = this._convertPredicateToFilter(predicate);
+        const session = this._unitOfWork?.isInitialized ? this._unitOfWork?.transaction : undefined;
+
+        const mapper = (schema: MatchKeysAndValues<T>) => {
+            const mapped: Record<string, any> = {};
+            for (const k in schema) {
+                mapped[this.mapper.wrapIdentifier(k)] = schema[k as NestedKeyOf<T>];
+            }
+
+            return mapped;
+        };
+
+        return await this._collection
+            .updateMany(filter, { $set: mapper(schema) }, { session: session })
+            .then((result) => ({
+                updated: result.modifiedCount > 0,
+                total: result.modifiedCount,
+            }));
+    }
+
     public async save(entity: T, context?: any): Promise<{ saved: boolean; entity: T }>;
     public async save(entities: T[], context?: any): Promise<{ saved: boolean; entity: T }[]>;
     public async save(
         entityOrList: T | T[],
-        context?: any
+        context?: any,
     ): Promise<{ saved: boolean; entity: T } | { saved: boolean; entity: T }[]> {
         if (Array.isArray(entityOrList)) {
             const session = this._unitOfWork?.isInitialized ? this._unitOfWork?.transaction : undefined;
@@ -209,7 +236,7 @@ export class MongodbRepository<T extends { id: string }, S extends { _id: string
                             entity: entity,
                             saved: result.modifiedCount === 1,
                         }));
-                })
+                }),
             );
         }
 
@@ -281,7 +308,7 @@ export class MongodbRepository<T extends { id: string }, S extends { _id: string
 
                         if (predicate[i + 2]) {
                             conditions.or.push(
-                                this._convertConditionToWhere(predicate.splice(i + 2, 1)[0] as Predicate<T>)
+                                this._convertConditionToWhere(predicate.splice(i + 2, 1)[0] as Predicate<T>),
                             );
                         }
                         break;
@@ -292,7 +319,7 @@ export class MongodbRepository<T extends { id: string }, S extends { _id: string
 
                         if (predicate[i + 2]) {
                             conditions.or.push(
-                                this._convertConditionToWhere(predicate.splice(i + 2, 1)[0] as Predicate<T>)
+                                this._convertConditionToWhere(predicate.splice(i + 2, 1)[0] as Predicate<T>),
                             );
                         }
                         break;
