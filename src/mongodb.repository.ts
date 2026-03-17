@@ -103,6 +103,10 @@ export class MongodbRepository<T extends { id: string }, S extends { _id: string
         };
     }
 
+    public async count(filter?: Filter<T> | undefined): Promise<number> {
+        return await this._collection.countDocuments(this._convertPredicateToFilter(filter?.where));
+    }
+
     public async insert(entity: T, context?: any): Promise<{ inserted: boolean; entity: T }>;
     public async insert(entities: T[], context?: any): Promise<{ inserted: boolean; entity: T }[]>;
     public async insert(
