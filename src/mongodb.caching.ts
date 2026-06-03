@@ -11,7 +11,7 @@ export class MongodbCaching extends CachingBase implements ICaching {
     public async get<T = object>(key: string, options?: { defaultValue: T; parse?(value: string): T }): Promise<T>;
     public async get<T = object>(
         key: string,
-        options?: { defaultValue?: T; parse?(value: string): T }
+        options?: { defaultValue?: T; parse?(value: string): T },
     ): Promise<T | string | null> {
         const value = await this._collection.findOne({ _id: key });
         if (!value) {
@@ -33,7 +33,7 @@ export class MongodbCaching extends CachingBase implements ICaching {
         options?: {
             stringify?(value: T): string;
             timeToLiveInSeconds?: number;
-        }
+        },
     ): Promise<boolean> {
         const val = this.stringify(value, options?.stringify);
 
@@ -47,7 +47,7 @@ export class MongodbCaching extends CachingBase implements ICaching {
                         expires: options?.timeToLiveInSeconds ? Date.now() + options.timeToLiveInSeconds * 1000 : null,
                     },
                 },
-                { upsert: true }
+                { upsert: true },
             )
             .then((result) => result.upsertedCount === 1);
     }

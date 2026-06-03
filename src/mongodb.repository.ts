@@ -1,32 +1,42 @@
 import {
     ComparisonOperator,
+    Context,
     IDatabase,
     MatchKeysAndValues,
+    Page,
     RepositoryBase,
+    TransactionContext,
     type Filter,
     type FilterMany,
     type FilterPage,
     type IReadRepository,
-    type IUnitOfWork,
     type IWriteRepository,
-    type Page,
     type Predicate,
 } from "@mosconautas/database";
 import { DomainException } from "@mosconautas/error";
 import { NestedKeyOf } from "@mosconautas/types";
-import { Collection, MongoClient, MongoServerError, type ClientSession, type Filter as MongoFilter } from "mongodb";
+import {
+    ClientSession,
+    Collection,
+    MongoClient,
+    MongoServerError,
+    SortDirection,
+    type Filter as MongoFilter,
+} from "mongodb";
 import { MongodbMapper } from "./mongodb.mapper";
-import { MongodbUnitOfWork } from "./mongodb.unit-of-work";
 
-export class MongodbRepository<T extends { id: string }, S extends { _id: string }>
-    extends RepositoryBase<T, S>
-    implements IReadRepository<T>, IWriteRepository<T>
+export class MongodbRepository<TEntity extends { id: string }, TSchema extends { _id: string }>
+    extends RepositoryBase<TEntity, TSchema>
+    implements IReadRepository<TEntity>, IWriteRepository<TEntity>
 {
+    protected get session() {
+        return TransactionContext.get<ClientSession>() ?? undefined;
+    }
+
     constructor(
         protected readonly _db: IDatabase<MongoClient>,
-        protected readonly _mapper: MongodbMapper<T, S>,
+        protected readonly _mapper: MongodbMapper<TEntity, TSchema>,
         protected readonly _collection: Collection<any>,
-        protected readonly _unitOfWork: IUnitOfWork<ClientSession> = new MongodbUnitOfWork(_db),
     ) {
         super(_mapper);
 
@@ -37,7 +47,7 @@ export class MongodbRepository<T extends { id: string }, S extends { _id: string
         _mapper.initialize(_db).then(() => _mapper.indexes?.(_collection));
     }
 
-    public async find(filter?: FilterMany<T>): Promise<T[]> {
+    public async find(filter?: FilterMany<TEntity>): Promise<TEntity[]> {
         const pageSize = super._resolvePageSize(filter);
         const cursor = this._collection.find(this._convertPredicateToFilter(filter?.where ?? []));
 
@@ -55,9 +65,9 @@ export class MongodbRepository<T extends { id: string }, S extends { _id: string
             .then((docs) => Promise.all(docs.map((doc) => this._toEntity(doc))));
     }
 
-    public async findById(id: string | number): Promise<T | null>;
-    public async findById(ids: Array<string | number>): Promise<T[]>;
-    public async findById(ids: string | number | Array<string | number>): Promise<T | null | T[]> {
+    public async findById(id: string | number): Promise<TEntity | null>;
+    public async findById(ids: Array<string | number>): Promise<TEntity[]>;
+    public async findById(ids: string | number | Array<string | number>): Promise<TEntity | null | TEntity[]> {
         if (Array.isArray(ids)) {
             return await this.find({ where: [["id" as any, "in", ids]] });
         }
@@ -65,7 +75,7 @@ export class MongodbRepository<T extends { id: string }, S extends { _id: string
         return await this.findOne({ where: [["id" as any, "==", ids]] });
     }
 
-    public async findOne(filter: Filter<T>): Promise<T | null> {
+    public async findOne(filter: Filter<TEntity>): Promise<TEntity | null> {
         return await this._collection.findOne(this._convertPredicateToFilter(filter.where)).then((document) => {
             if (!document) {
                 return null;
@@ -75,58 +85,90 @@ export class MongodbRepository<T extends { id: string }, S extends { _id: string
         });
     }
 
-    public async paginate(input?: FilterPage<T>): Promise<Page<T>> {
-        const page = Number.isNaN(input?.page) ? 0 : (input?.page ?? 0);
-        const pageSize = super._resolvePageSize(input);
-        const filter = this._convertPredicateToFilter(input?.where);
+    public async paginate(filters?: FilterPage<TEntity>): Promise<Page<TEntity>> {
+        const page = filters?.page;
+        const pageSize = this._resolvePageSize(filters);
+        const direction = filters?.direction ?? "next";
 
-        const cursor = this._collection.find(filter);
+        const filter: MongoFilter<any> = this._convertPredicateToFilter(filters?.where);
 
-        if (input?.orderBy) {
-            for (const [key, direction] of input.orderBy) {
-                cursor.sort({
-                    [this.mapper.wrapIdentifier(key)]: direction === "desc" ? -1 : 1,
-                });
+        const sort: Record<string, SortDirection> = {};
+        if (filters?.orderBy) {
+            for (const [key, direction] of filters.orderBy) {
+                sort[this.mapper.wrapIdentifier(key)] = direction === "desc" ? -1 : 1;
             }
         }
 
-        const total = await this._collection.countDocuments(filter);
-        const data = await cursor
-            .skip(page * pageSize)
-            .limit(pageSize)
-            .toArray()
-            .then((docs) => Promise.all(docs.map((doc) => this._toEntity(doc))));
+        if (typeof page !== "number") {
+            if (filters?.pageToken) {
+                if (direction === "back") {
+                    filter["_id"] = { $lt: filters.pageToken };
+                    sort["_id"] = -1;
+                } else {
+                    filter["_id"] = { $gt: filters.pageToken };
+                    sort["_id"] = 1;
+                }
+            } else {
+                sort["_id"] = 1;
+            }
+        }
 
-        return {
-            data: data,
-            total: total,
-        };
+        const cursor = this._collection.find(filter).sort(sort);
+
+        if (typeof page === "number") {
+            cursor.skip(page * pageSize);
+        }
+
+        const docs = await cursor.limit(pageSize + 1).toArray();
+
+        const hasMore = docs.length > pageSize;
+        if (hasMore) {
+            docs.splice(-1, 1);
+        }
+
+        if (typeof page !== "number" && direction === "back") {
+            docs.reverse();
+        }
+
+        const items = await Promise.all(
+            docs.map((doc) => {
+                return this._toEntity(doc);
+            }),
+        );
+
+        const prevPageToken = items.length > 0 ? String(items[0].id) : null;
+        const nextPageToken = items.length > 0 ? String(items[items.length - 1].id) : null;
+
+        return new Page<TEntity>({
+            items: items,
+            pageSize: pageSize,
+            pageToken: filters?.pageToken ?? null,
+            nextPageToken:
+                hasMore && direction === "next" ? nextPageToken : direction === "back" ? filters?.pageToken : null,
+            prevPageToken:
+                hasMore && direction === "back"
+                    ? prevPageToken
+                    : direction === "next" && filters?.pageToken
+                      ? filters.pageToken
+                      : null,
+        });
     }
 
-    public async count(filter?: Filter<T> | undefined): Promise<number> {
+    public async count(filter?: Filter<TEntity> | undefined): Promise<number> {
         return await this._collection.countDocuments(this._convertPredicateToFilter(filter?.where));
     }
 
-    public async insert(entity: T, context?: any): Promise<{ inserted: boolean; entity: T }>;
-    public async insert(entities: T[], context?: any): Promise<{ inserted: boolean; entity: T }[]>;
-    public async insert(
-        entityOrList: T | T[],
-        context?: any,
-    ): Promise<{ inserted: boolean; entity: T } | { inserted: boolean; entity: T }[]> {
+    public async insert(entity: TEntity, context?: any): Promise<TEntity>;
+    public async insert(entities: TEntity[], context?: any): Promise<TEntity[]>;
+    public async insert(entityOrList: TEntity | TEntity[], context?: any): Promise<TEntity | TEntity[]> {
         if (Array.isArray(entityOrList)) {
             const schemas = await Promise.all(
                 entityOrList.map(async (entity) => this._toJSON(entity, Object.assign({ isCreate: true }, context))),
             );
-            const session = this._unitOfWork?.isInitialized ? this._unitOfWork?.transaction : undefined;
 
             return await this._collection
-                .insertMany(schemas, { session: session })
-                .then((result) =>
-                    entityOrList.map((_, i) => ({
-                        inserted: result.insertedIds[i] !== undefined,
-                        entity: entityOrList[i],
-                    })),
-                )
+                .insertMany(schemas, { session: this.session })
+                .then(() => entityOrList)
                 .catch((error) => {
                     if (error instanceof MongoServerError) {
                         switch (error.code) {
@@ -140,14 +182,10 @@ export class MongodbRepository<T extends { id: string }, S extends { _id: string
         }
 
         const schema = await this._toJSON(entityOrList, context);
-        const session = this._unitOfWork?.isInitialized ? this._unitOfWork?.transaction : undefined;
 
         return await this._collection
-            .insertOne(schema, { session: session })
-            .then((result) => ({
-                entity: entityOrList,
-                inserted: result.acknowledged === true,
-            }))
+            .insertOne(schema, { session: this.session })
+            .then(() => entityOrList)
             .catch((error) => {
                 if (error instanceof MongoServerError) {
                     switch (error.code) {
@@ -160,109 +198,83 @@ export class MongodbRepository<T extends { id: string }, S extends { _id: string
             });
     }
 
-    public async update(entity: T, context?: any): Promise<{ updated: boolean; entity: T }>;
-    public async update(entities: T[], context?: any): Promise<{ updated: boolean; entity: T }[]>;
-    public async update(
-        entityOrList: T | T[],
-        context?: any,
-    ): Promise<{ updated: boolean; entity: T } | { updated: boolean; entity: T }[]> {
+    public async update(entity: TEntity, context?: Context): Promise<TEntity>;
+    public async update(entities: TEntity[], context?: Context): Promise<TEntity[]>;
+    public async update(entityOrList: TEntity | TEntity[], context?: Context): Promise<TEntity | TEntity[]> {
         if (Array.isArray(entityOrList)) {
-            const session = this._unitOfWork?.isInitialized ? this._unitOfWork?.transaction : undefined;
-
             return await Promise.all(
                 entityOrList.map(async (entity) => {
                     const schema = await this._toJSON(entity, context);
 
                     return this._collection
-                        .updateOne({ _id: entity.id.toString() }, { $set: schema }, { session: session })
-                        .then((result) => ({
-                            entity: entity,
-                            updated: result.modifiedCount === 1,
-                        }));
+                        .updateOne({ _id: entity.id.toString() }, { $set: schema }, { session: this.session })
+                        .then(() => entity);
                 }),
             );
         }
 
         const schema = await this._toJSON(entityOrList, context);
-        const session = this._unitOfWork?.isInitialized ? this._unitOfWork?.transaction : undefined;
 
         return await this._collection
-            .updateOne({ _id: entityOrList.id.toString() }, { $set: schema }, { session: session })
-            .then((result) => {
-                return {
-                    entity: entityOrList,
-                    updated: result.modifiedCount === 1,
-                };
-            });
+            .updateOne({ _id: entityOrList.id.toString() }, { $set: schema }, { session: this.session })
+            .then(() => entityOrList);
     }
 
     public async set(
-        predicate: Predicate<T>,
-        schema: MatchKeysAndValues<T>,
+        predicate: Predicate<TEntity>,
+        schema: MatchKeysAndValues<TEntity>,
         context?: any,
     ): Promise<{ updated: boolean; total: number }> {
         const filter = this._convertPredicateToFilter(predicate);
-        const session = this._unitOfWork?.isInitialized ? this._unitOfWork?.transaction : undefined;
 
-        const mapper = (schema: MatchKeysAndValues<T>) => {
+        const mapper = (schema: MatchKeysAndValues<TEntity>) => {
             const mapped: Record<string, any> = {};
             for (const k in schema) {
-                mapped[this.mapper.wrapIdentifier(k)] = schema[k as NestedKeyOf<T>];
+                mapped[this.mapper.wrapIdentifier(k)] = schema[k as NestedKeyOf<TEntity>];
             }
 
             return mapped;
         };
 
         return await this._collection
-            .updateMany(filter, { $set: mapper(schema) }, { session: session })
+            .updateMany(filter, { $set: mapper(schema) }, { session: this.session })
             .then((result) => ({
                 updated: result.modifiedCount > 0,
                 total: result.modifiedCount,
             }));
     }
 
-    public async save(entity: T, context?: any): Promise<{ saved: boolean; entity: T }>;
-    public async save(entities: T[], context?: any): Promise<{ saved: boolean; entity: T }[]>;
-    public async save(
-        entityOrList: T | T[],
-        context?: any,
-    ): Promise<{ saved: boolean; entity: T } | { saved: boolean; entity: T }[]> {
+    public async upsert(entity: TEntity, context?: any): Promise<TEntity>;
+    public async upsert(entities: TEntity[], context?: any): Promise<TEntity[]>;
+    public async upsert(entityOrList: TEntity | TEntity[], context?: any): Promise<TEntity | TEntity[]> {
         if (Array.isArray(entityOrList)) {
-            const session = this._unitOfWork?.isInitialized ? this._unitOfWork?.transaction : undefined;
-
             return await Promise.all(
                 entityOrList.map(async (entity) => {
                     const schema = await this._toJSON(entity, context);
 
                     return this._collection
-                        .updateOne({ _id: entity.id.toString() }, { $set: schema }, { upsert: true, session: session })
-                        .then((result) => ({
-                            entity: entity,
-                            saved: result.modifiedCount === 1,
-                        }));
+                        .updateOne(
+                            { _id: entity.id.toString() },
+                            { $set: schema },
+                            { upsert: true, session: this.session },
+                        )
+                        .then(() => entity);
                 }),
             );
         }
 
         const schema = await this._toJSON(entityOrList, context);
-        const session = this._unitOfWork?.isInitialized ? this._unitOfWork?.transaction : undefined;
 
         return await this._collection
-            .updateOne({ _id: entityOrList.id.toString() }, { $set: schema }, { upsert: true, session: session })
-            .then((result) => {
-                return {
-                    entity: entityOrList,
-                    saved: result.modifiedCount === 1,
-                };
-            });
+            .updateOne({ _id: entityOrList.id.toString() }, { $set: schema }, { upsert: true, session: this.session })
+            .then(() => entityOrList);
     }
 
-    public async delete(predicate: Predicate<T>): Promise<{ total: number }> {
+    public async delete(predicate: Predicate<TEntity>): Promise<{ total: number }> {
         const filter = this._convertPredicateToFilter(predicate);
-        const session = this._unitOfWork?.isInitialized ? this._unitOfWork?.transaction : undefined;
 
         return await this._collection
-            .deleteMany(filter, { session: session })
+            .deleteMany(filter, { session: this.session })
             .then((result) => ({ total: result.deletedCount }));
     }
 
@@ -270,21 +282,17 @@ export class MongodbRepository<T extends { id: string }, S extends { _id: string
     public async deleteById(ids: Array<string | number>): Promise<boolean[]>;
     public async deleteById(ids: string | number | Array<string | number>): Promise<boolean | boolean[]> {
         if (Array.isArray(ids)) {
-            const session = this._unitOfWork?.isInitialized ? this._unitOfWork?.transaction : undefined;
-
             return await this._collection
-                .deleteMany({ _id: { $in: ids } }, { session: session })
+                .deleteMany({ _id: { $in: ids } }, { session: this.session })
                 .then((result) => ids.map(() => result.deletedCount === 1));
         }
 
-        const session = this._unitOfWork?.isInitialized ? this._unitOfWork?.transaction : undefined;
-
         return await this._collection
-            .deleteOne({ _id: ids }, { session: session })
+            .deleteOne({ _id: ids }, { session: this.session })
             .then((result) => result.deletedCount === 1);
     }
 
-    public _convertPredicateToFilter(predicate?: Predicate<T>): MongoFilter<any> {
+    public _convertPredicateToFilter(predicate?: Predicate<TEntity>): MongoFilter<any> {
         const filter: MongoFilter<any> = {};
 
         if (!predicate || predicate.length === 0) {
@@ -311,9 +319,9 @@ export class MongodbRepository<T extends { id: string }, S extends { _id: string
                         conditions.or.push(condition);
 
                         if (predicate[i + 2]) {
-                            conditions.or.push(
-                                this._convertConditionToWhere(predicate.splice(i + 2, 1)[0] as Predicate<T>),
-                            );
+                            conditions.or.push(this._convertConditionToWhere(predicate[i + 2] as Predicate<TEntity>));
+
+                            i += 2;
                         }
                         break;
                     case "&":
@@ -323,7 +331,7 @@ export class MongodbRepository<T extends { id: string }, S extends { _id: string
 
                         if (predicate[i + 2]) {
                             conditions.or.push(
-                                this._convertConditionToWhere(predicate.splice(i + 2, 1)[0] as Predicate<T>),
+                                this._convertConditionToWhere(predicate.splice(i + 2, 1)[0] as Predicate<TEntity>),
                             );
                         }
                         break;
@@ -345,7 +353,7 @@ export class MongodbRepository<T extends { id: string }, S extends { _id: string
         return filter;
     }
 
-    protected _convertConditionToWhere(where: Predicate<T>): MongoFilter<any>;
+    protected _convertConditionToWhere(where: Predicate<TEntity>): MongoFilter<any>;
     protected _convertConditionToWhere(key: string, condition: ComparisonOperator, value: any): MongoFilter<any>;
     protected _convertConditionToWhere(): MongoFilter<any> {
         const [key, condition, value] = Array.isArray(arguments[0]) ? arguments[0] : arguments;
