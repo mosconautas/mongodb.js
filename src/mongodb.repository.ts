@@ -312,8 +312,10 @@ export class MongodbRepository<T extends { id: string }, S extends { _id: string
 
                         if (predicate[i + 2]) {
                             conditions.or.push(
-                                this._convertConditionToWhere(predicate.splice(i + 2, 1)[0] as Predicate<T>),
+                                this._convertConditionToWhere(predicate[i + 2] as Predicate<T>),
                             );
+
+                            i += 2;
                         }
                         break;
                     case "&":
@@ -331,7 +333,7 @@ export class MongodbRepository<T extends { id: string }, S extends { _id: string
                         conditions.and.push(condition);
                         break;
                 }
-            }
+            } 
         }
 
         if (conditions.or.length > 0) {
@@ -341,6 +343,8 @@ export class MongodbRepository<T extends { id: string }, S extends { _id: string
         if (conditions.and.length > 0) {
             filter.$and = conditions.and;
         }
+
+        console.log(filter);
 
         return filter;
     }
