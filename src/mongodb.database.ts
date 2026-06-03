@@ -2,24 +2,24 @@ import { IDatabase } from "@mosconautas/database";
 import { Db, MongoClient, type Collection, type Document, type MongoClientOptions } from "mongodb";
 
 export class MongodbDatabase implements IDatabase<MongoClient, string | (MongoClientOptions & { url: string })> {
-    private _client: MongoClient | null;
-    public get client() {
-        if (!this._client) {
+    private _driver: MongoClient | null;
+    public get driver() {
+        if (!this._driver) {
             throw new Error("Mongodb is not initialized or not installed dependencies 'mongodb'");
         }
 
-        return this._client;
+        return this._driver;
     }
 
     constructor() {
-        this._client = null;
+        this._driver = null;
     }
 
-    public async initialize(urlOrSettings: string | (MongoClientOptions & { url: string })) {
+    public async config(urlOrSettings: string | (MongoClientOptions & { url: string })) {
         if (typeof urlOrSettings === "string") {
-            this._client = await new MongoClient(urlOrSettings).connect();
+            this._driver = await new MongoClient(urlOrSettings).connect();
         } else {
-            this._client = await new MongoClient(urlOrSettings.url, urlOrSettings).connect();
+            this._driver = await new MongoClient(urlOrSettings.url, urlOrSettings).connect();
         }
     }
 
@@ -28,6 +28,6 @@ export class MongodbDatabase implements IDatabase<MongoClient, string | (MongoCl
     }
 
     public database(name?: string): Db {
-        return this.client.db(name);
+        return this.driver.db(name);
     }
 }
