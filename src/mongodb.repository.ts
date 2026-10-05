@@ -6,6 +6,7 @@ import {
     Page,
     RepositoryBase,
     TransactionContext,
+    Where,
     type Filter,
     type FilterMany,
     type FilterPage,
@@ -30,7 +31,7 @@ export class MongodbRepository<TEntity extends { id: object }, TSchema extends {
     implements IReadRepository<TEntity>, IWriteRepository<TEntity>
 {
     protected get session() {
-        return TransactionContext.get<ClientSession>()?.session ?? undefined;
+        return TransactionContext.get<ClientSession>("mongodb")?.session ?? undefined;
     }
 
     constructor(
@@ -69,10 +70,10 @@ export class MongodbRepository<TEntity extends { id: object }, TSchema extends {
     public async findById(ids: Array<string | number>): Promise<TEntity[]>;
     public async findById(ids: string | number | Array<string | number>): Promise<TEntity | null | TEntity[]> {
         if (Array.isArray(ids)) {
-            return await this.find({ where: [["id" as any, "in", ids]] });
+            return await this.find({ where: [Where.in("id" as any, ids)] });
         }
 
-        return await this.findOne({ where: [["id" as any, "==", ids]] });
+        return await this.findOne({ where: [Where.equals("id" as any, ids)] });
     }
 
     public async findOne(filter: Filter<TEntity>): Promise<TEntity | null> {
@@ -293,72 +294,29 @@ export class MongodbRepository<TEntity extends { id: object }, TSchema extends {
     }
 
     public _convertPredicateToFilter(predicate?: Predicate<TEntity>): MongoFilter<any> {
-        const filter: MongoFilter<any> = {};
-
         if (!predicate || predicate.length === 0) {
-            return filter;
+            return {};
         }
 
-        const conditions: { _: MongoFilter<any>[]; or: MongoFilter<any>[]; and: MongoFilter<any>[] } = {
-            _: [],
-            or: [],
-            and: [],
-        };
-
-        for (let i = 0; i < predicate.length; i++) {
-            const token = predicate[i];
-
-            if (Array.isArray(token)) {
-                const [field, operator, value] = token;
-                const condition = this._convertConditionToWhere(field, operator, value);
-
-                switch (predicate[i + 1] as string) {
-                    case "|":
-                    case "||":
-                    case "or":
-                        conditions.or.push(condition);
-
-                        if (predicate[i + 2]) {
-                            conditions.or.push(this._convertConditionToWhere(predicate[i + 2] as Predicate<TEntity>));
-
-                            i += 2;
-                        }
-                        break;
-                    case "&":
-                    case "&&":
-                    case "and":
-                        conditions.or.push(condition);
-
-                        if (predicate[i + 2]) {
-                            conditions.or.push(
-                                this._convertConditionToWhere(predicate.splice(i + 2, 1)[0] as Predicate<TEntity>),
-                            );
-                        }
-                        break;
-                    default:
-                        conditions.and.push(condition);
-                        break;
-                }
-            }
+        if (predicate.length === 1) {
+            return this._convertWhereToFilter(predicate[0]);
         }
 
-        if (conditions.or.length > 0) {
-            filter.$or = conditions.or;
-        }
-
-        if (conditions.and.length > 0) {
-            filter.$and = conditions.and;
-        }
-
-        return filter;
+        return { $and: predicate.map((where) => this._convertWhereToFilter(where)) };
     }
 
-    protected _convertConditionToWhere(where: Predicate<TEntity>): MongoFilter<any>;
-    protected _convertConditionToWhere(key: string, condition: ComparisonOperator, value: any): MongoFilter<any>;
-    protected _convertConditionToWhere(): MongoFilter<any> {
-        const [key, condition, value] = Array.isArray(arguments[0]) ? arguments[0] : arguments;
+    protected _convertWhereToFilter(where: Where<TEntity>): MongoFilter<any> {
+        if ("conditions" in where) {
+            const filters = where.conditions.map((condition) => this._convertWhereToFilter(condition));
 
-        switch (condition as ComparisonOperator & "like") {
+            return where.operator === "or" ? { $or: filters } : { $and: filters };
+        }
+
+        return this._convertConditionToWhere(where.field, where.operator, where.value);
+    }
+
+    protected _convertConditionToWhere(key: string, condition: ComparisonOperator, value: any): MongoFilter<any> {
+        switch (condition) {
             case "=":
             case "==":
                 return { [this.mapper.wrapIdentifier(key)]: { $eq: value } };
@@ -378,7 +336,6 @@ export class MongodbRepository<TEntity extends { id: object }, TSchema extends {
                 return {
                     [this.mapper.wrapIdentifier(key)]: { $elemMatch: { $eq: value } },
                 };
-            case "like":
             case "match":
                 return {
                     [this.mapper.wrapIdentifier(key)]: {

@@ -38,7 +38,7 @@
         "@mosconautas/caching": "^0.0.1-alpha.0",
         "@mosconautas/crypto": "^0.0.1-alpha.4",
         "@mosconautas/data": "^0.0.1-alpha.4",
-        "@mosconautas/database": "^0.0.1-alpha.15",
+        "@mosconautas/database": "^0.0.1-alpha.17",
         "@mosconautas/error": "^0.0.1-alpha.1",
         "@mosconautas/test": "^0.0.1-alpha.1",
         "@mosconautas/types": "^0.0.1-alpha.4"
