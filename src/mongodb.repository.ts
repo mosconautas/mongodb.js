@@ -110,7 +110,7 @@ export class MongodbRepository<TEntity extends { id: object }, TSchema extends {
                     sort["_id"] = 1;
                 }
             } else {
-                sort["_id"] = 1;
+                sort["_id"] = direction === "back" ? -1 : 1;
             }
         }
 
