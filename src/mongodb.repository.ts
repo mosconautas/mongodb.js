@@ -336,6 +336,16 @@ export class MongodbRepository<TEntity extends { id: object }, TSchema extends {
                 return {
                     [this.mapper.wrapIdentifier(key)]: { $elemMatch: { $eq: value } },
                 };
+            case "intersects":
+                return {
+                    [this.mapper.wrapIdentifier(key)]: { $elemMatch: { $in: value } },
+                };
+            case "between":
+                return {
+                    [this.mapper.wrapIdentifier(key)]: { $gte: value[0], $lte: value[1] },
+                };
+            case "is-null":
+                return { [this.mapper.wrapIdentifier(key)]: { $eq: null } };
             case "match":
                 return {
                     [this.mapper.wrapIdentifier(key)]: {
