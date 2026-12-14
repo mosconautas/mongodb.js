@@ -7,9 +7,13 @@
     "author": "DouglasSerena",
     "description": "This is a mongodb plugin of mosconautas",
     "license": "GPL-3.0",
+    "publishConfig": {
+        "access": "public",
+        "registry": "https://registry.npmjs.org"
+    },
     "repository": {
         "type": "git",
-        "url": "git@github.com:mosconautas/mongodb.js.git"
+        "url": "git+https://github.com/mosconautas/mongodb.js.git"
     },
     "scripts": {
         "build": "tsc -p tsconfig.build.json",
@@ -42,5 +46,9 @@
         "@mosconautas/error": "^0.0.1-alpha.1",
         "@mosconautas/test": "^0.0.1-alpha.1",
         "@mosconautas/types": "^0.0.1-alpha.4"
+    },
+    "homepage": "https://github.com/mosconautas/mongodb.js#readme",
+    "bugs": {
+        "url": "https://github.com/mosconautas/mongodb.js/issues"
     }
 }
